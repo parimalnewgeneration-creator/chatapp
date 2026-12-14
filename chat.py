@@ -71,8 +71,8 @@ def delete(d):
     me = users.get(request.sid)
     mid = d.get("id") if isinstance(d, dict) else None
     info = owners.get(mid)
-    if not me or not info or info[0] != me:
-        return  # only the sender can delete a message
+        if not me or not info or not (me == info[0] or me == info[1] or info[1] == "all"):
+            return
     owners.pop(mid)
     pkt = {"id": mid}
     if info[1] == "all":
@@ -213,7 +213,7 @@ function render(){
     if(m.image){ const im = document.createElement("img"); im.src = m.image; d.append(im); }
     if(m.text){ const t = document.createElement("div"); t.textContent = m.text; d.append(t); }
     const tm = document.createElement("i"); tm.textContent = m.time;
-    if(m.from === myName){
+        if(true){
       const x = document.createElement("span");
       x.className = "del"; x.textContent = "🗑"; x.title = "Delete for everyone";
       x.onclick = () => { if(confirm("Delete this message for everyone?")) socket.emit("delete", {id: m.id}); };
