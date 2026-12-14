@@ -1,15 +1,18 @@
 """
 ChatApp - WhatsApp-like web app (Flask + Socket.IO + WebRTC)
-Features: real-time chat, image sharing, voice calls, video calls
+Features: real-time chat, image sharing, voice calls, video calls, delete message
 """
 import time
+import itertools
 from flask import Flask, request
 from flask_socketio import SocketIO, emit
 
 app = Flask(__name__)
 sio = SocketIO(app, cors_allowed_origins="*", max_http_buffer_size=10_000_000)
 
-users = {}  # socket id -> username
+users = {}   # socket id -> username
+owners = {}  # message id -> (sender, receiver)
+counter = itertools.count(1)
 
 
 def sid_of(name):
@@ -44,13 +47,16 @@ def msg(d):
     image = d.get("image")
     if image and (not str(image).startswith("data:image/") or len(image) > 8_000_000):
         image = None
+    mid = next(counter)
     pkt = {
+        "id": mid,
         "from": me,
         "to": d.get("to", "all"),
         "text": str(d.get("text", ""))[:2000],
         "image": image,
         "time": time.strftime("%H:%M"),
     }
+    owners[mid] = (me, pkt["to"])
     if pkt["to"] == "all":
         sio.emit("msg", pkt)
     else:
@@ -58,6 +64,24 @@ def msg(d):
         if target:
             emit("msg", pkt, to=target)
             emit("msg", pkt)
+
+
+@sio.on("delete")
+def delete(d):
+    me = users.get(request.sid)
+    mid = d.get("id") if isinstance(d, dict) else None
+    info = owners.get(mid)
+    if not me or not info or info[0] != me:
+        return  # only the sender can delete a message
+    owners.pop(mid)
+    pkt = {"id": mid}
+    if info[1] == "all":
+        sio.emit("deleted", pkt)
+    else:
+        emit("deleted", pkt)
+        target = sid_of(info[1])
+        if target:
+            emit("deleted", pkt, to=target)
 
 
 @sio.on("signal")
@@ -105,6 +129,7 @@ body{margin:0;font-family:system-ui,sans-serif;background:#ece5dd;height:100vh}
 .m b{display:block;font-size:12px;color:#128c7e}
 .m img{max-width:100%;border-radius:6px;display:block;margin:4px 0}
 .m i{font-size:11px;color:#888;display:block;text-align:right}
+.del{cursor:pointer;margin-left:6px;font-style:normal}
 #bar{display:flex;gap:6px;padding:8px;background:#f0f0f0}
 #bar input[type=text]{flex:1;padding:11px;border-radius:20px;border:1px solid #ccc;font-size:15px}
 #bar button,#bar label{background:#128c7e;color:#fff;border:0;border-radius:50%;width:42px;height:42px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:18px}
@@ -187,7 +212,14 @@ function render(){
     if(m.from !== myName){ const b = document.createElement("b"); b.textContent = m.from; d.append(b); }
     if(m.image){ const im = document.createElement("img"); im.src = m.image; d.append(im); }
     if(m.text){ const t = document.createElement("div"); t.textContent = m.text; d.append(t); }
-    const tm = document.createElement("i"); tm.textContent = m.time; d.append(tm);
+    const tm = document.createElement("i"); tm.textContent = m.time;
+    if(m.from === myName){
+      const x = document.createElement("span");
+      x.className = "del"; x.textContent = "🗑"; x.title = "Delete for everyone";
+      x.onclick = () => { if(confirm("Delete this message for everyone?")) socket.emit("delete", {id: m.id}); };
+      tm.append(x);
+    }
+    d.append(tm);
     box.append(d);
   });
   box.scrollTop = box.scrollHeight;
@@ -197,6 +229,11 @@ socket.on("msg", m => {
   const key = m.to === "all" ? "all" : (m.from === myName ? m.to : m.from);
   (chats[key] = chats[key] || []).push(m);
   if(key !== cur) unread[key] = (unread[key]||0) + 1;
+  render();
+});
+
+socket.on("deleted", d => {
+  for(const k in chats){ chats[k] = chats[k].filter(m => m.id !== d.id); }
   render();
 });
 
